@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Stay Awake Buddy</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #121826;
+      color: #f8fafc;
+      transition: background 0.3s ease;
+      padding: 20px;
+    }
+    body.awake { background: #0f2922; }
+    body.dim { background: #000000; color: #64748b; }
+    .card {
+      width: 100%;
+      max-width: 380px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 24px;
+      padding: 28px 22px;
+      text-align: center;
+    }
+    body.dim .card { background: #070707; border-color: #1e293b; }
+    .icon { font-size: 64px; margin-bottom: 8px; }
+    h1 { margin: 0 0 8px; font-size: 24px; }
+    .status {
+      display: inline-block;
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-weight: 700;
+      font-size: 14px;
+      background: #334155;
+      margin-bottom: 16px;
+    }
+    .status.on { background: #16a34a; color: #ffffff; }
+    .status.err { background: #dc2626; color: #ffffff; }
+    .timer {
+      font-size: 36px;
+      font-variant-numeric: tabular-nums;
+      font-weight: 800;
+      margin: 12px 0 22px;
+    }
+    button {
+      width: 100%;
+      border: none;
+      border-radius: 14px;
+      padding: 16px;
+      font-size: 18px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 0.1s ease;
+    }
+    button:active { transform: scale(0.98); }
+    #toggleBtn { background: #3b82f6; color: #ffffff; }
+    #toggleBtn.on { background: #ef4444; }
+    #dimBtn {
+      margin-top: 12px;
+      background: rgba(255, 255, 255, 0.1);
+      color: inherit;
+      font-size: 14px;
+      padding: 12px;
+    }
+    .note {
+      margin-top: 16px;
+      font-size: 13px;
+      line-height: 1.5;
+      color: #cbd5e1;
+      min-height: 44px;
+    }
+    body.dim .note { color: #475569; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div id="icon" class="icon">😴</div>
+    <h1>Stay Awake Buddy</h1>
+    <div id="status" class="status">Sleeping (OFF)</div>
+    <div id="timer" class="timer">00:00:00</div>
+
+    <button id="toggleBtn" type="button">Keep Screen Awake</button>
+    <button id="dimBtn" type="button">Toggle Night Dim Mode</button>
+
+    <p id="note" class="note">
+      Tap the big button to stop your screen from locking while this page is open.
+    </p>
+  </div>
+
+  <script>
+    let wakeLock = null;
+    let wantAwake = false;
+    let startTime = null;
+    let timerId = null;
+
+    const iconEl = document.getElementById("icon");
+    const statusEl = document.getElementById("status");
+    const timerEl = document.getElementById("timer");
+    const toggleBtn = document.getElementById("toggleBtn");
+    const dimBtn = document.getElementById("dimBtn");
+    const noteEl = document.getElementById("note");
+
+    function formatElapsed(ms) {
+      const totalSec = Math.floor(ms / 1000);
+      const hrs = String(Math.floor(totalSec / 3600)).padStart(2, "0");
+      const mins = String(Math.floor((totalSec % 3600) / 60)).padStart(2, "0");
+      const secs = String(totalSec % 60).padStart(2, "0");
+      return `${hrs}:${mins}:${secs}`;
+    }
+
+    function startTimer() {
+      startTime = Date.now();
+      clearInterval(timerId);
+      timerId = setInterval(() => {
+        timerEl.textContent = formatElapsed(Date.now() - startTime);
+      }, 1000);
+    }
+
+    function stopTimer() {
+      clearInterval(timerId);
+      timerId = null;
+      timerEl.textContent = "00:00:00";
+    }
+
+    function setUI(state, message) {
+      document.body.classList.remove("awake");
+      statusEl.className = "status";
+      toggleBtn.classList.remove("on");
+
+      if (state === "on") {
+        document.body.classList.add("awake");
+        iconEl.textContent = "☀️";
+        statusEl.textContent = "Awake (ON)";
+        statusEl.classList.add("on");
+        toggleBtn.textContent = "Let Screen Sleep";
+        toggleBtn.classList.add("on");
+      } else if (state === "error") {
+        iconEl.textContent = "⚠️";
+        statusEl.textContent = "Blocked";
+        statusEl.classList.add("err");
+        toggleBtn.textContent = "Try Again";
+      } else {
+        iconEl.textContent = "😴";
+        statusEl.textContent = "Sleeping (OFF)";
+        toggleBtn.textContent = "Keep Screen Awake";
+      }
+      noteEl.textContent = message;
+    }
+
+    async function requestWakeLock() {
+      if (!("wakeLock" in navigator)) {
+        wantAwake = false;
+        stopTimer();
+        setUI(
+          "error",
+          "Wake Lock is blocked here. Open this page via https:// or http://localhost (not a plain file:// link) in Chrome, Edge, or Safari."
+        );
+        return;
+      }
+
+      try {
+        wakeLock = await navigator.wakeLock.request("screen");
+        wakeLock.addEventListener("release", () => {
+          wakeLock = null;
+          if (!wantAwake) {
+            setUI("off", "Screen lock is back to normal.");
+          } else if (document.visibilityState === "visible") {
+            wantAwake = false;
+            stopTimer();
+            setUI("off", "Your device paused Wake Lock (check Low Power Mode). Tap to turn it back on.");
+          }
+        });
+        if (!timerId) startTimer();
+        setUI("on", "Screen will stay awake while this page stays visible. Plug in your charger!");
+      } catch (err) {
+        wantAwake = false;
+        stopTimer();
+        setUI("error", "Could not keep screen awake: " + err.message);
+      }
+    }
+
+    async function releaseWakeLock() {
+      wantAwake = false;
+      stopTimer();
+      if (wakeLock) {
+        await wakeLock.release();
+        wakeLock = null;
+      }
+      setUI("off", "Screen lock is back to normal.");
+    }
+
+    toggleBtn.addEventListener("click", async () => {
+      if (!wantAwake) {
+        wantAwake = true;
+        await requestWakeLock();
+      } else {
+        await releaseWakeLock();
+      }
+    });
+
+    dimBtn.addEventListener("click", () => {
+      document.body.classList.toggle("dim");
+    });
+
+    // If you switch tabs and come back, automatically turn Wake Lock back on
+    document.addEventListener("visibilitychange", async () => {
+      if (document.visibilityState === "visible" && wantAwake && !wakeLock) {
+        await requestWakeLock();
+      }
+    });
+  </script>
+</body>
+</html>
